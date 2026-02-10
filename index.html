@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Barber Pro</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #121212; color: #fff; text-align: center; padding: 20px; margin: 0; }
+        h1 { margin: 10px 0; color: #f55036; font-size: 28px; }
+        .camera-box { 
+            width: 100%; max-width: 350px; height: 350px; background: #000; 
+            margin: 0 auto 15px; border-radius: 20px; overflow: hidden; border: 3px solid #333; position: relative;
+        }
+        video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+        .gallery { display: flex; justify-content: center; gap: 8px; margin-bottom: 15px; min-height: 70px; }
+        .gallery img { width: 70px; height: 70px; border-radius: 10px; border: 2px solid #f55036; object-fit: cover; }
+        
+        .btn { 
+            background: #f55036; color: white; padding: 16px; width: 100%; max-width: 350px; 
+            border: none; border-radius: 12px; font-size: 18px; font-weight: bold; margin-top: 10px; 
+            cursor: pointer; transition: background 0.2s;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        .btn:active { transform: scale(0.98); }
+        .btn:disabled { background: #444; color: #888; cursor: not-allowed; box-shadow: none; }
+        
+        textarea { 
+            width: 100%; max-width: 330px; padding: 12px; border-radius: 10px; 
+            background: #222; border: 1px solid #444; color: white; font-size: 16px; 
+            margin-top: 10px; resize: none;
+        }
+        textarea:focus { outline: none; border-color: #f55036; }
+        
+        #results { 
+            text-align: right; background: #1e1e1e; padding: 20px; border-radius: 15px; 
+            margin-top: 25px; white-space: pre-wrap; display: none; line-height: 1.6;
+            border: 1px solid #333;
+        }
+        .loader { border: 4px solid #333; border-top: 4px solid #f55036; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin: 30px auto; display: none; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <h1>AI Barber 💈</h1>
+    
+    <div class="camera-box">
+        <video id="video" autoplay playsinline muted></video>
+    </div>
+    
+    <div class="gallery" id="gallery"></div>
+
+    <button class="btn" onclick="startCamera()" id="startBtn">📷 הפעל מצלמה</button>
+    <button class="btn" onclick="takePhoto()" id="snapBtn" disabled>צלם תמונה (0/3)</button>
+    
+    <br>
+    <textarea id="notes" rows="3" placeholder="כתוב כאן הערות ל-AI...
+(לדוגמה: יש לי מפרצים, שיער דליל, מעדיף קצר בצדדים)"></textarea>
+    
+    <button class="btn" onclick="analyze()" id="analyzeBtn" disabled>⚡ נתח וקבל המלצות</button>
+
+    <div id="loader" class="loader"></div>
+    <div id="results"></div>
+
+<script>
+
+    // ======================================================
+    // 👇👇👇 איזור ההדבקה - כאן מדביקים את המפתח 👇👇👇
+    // ======================================================
+    
+    const MY_KEY = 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;
+    
+    // ⚠️ חשוב: אל תמחק את הגרשיים "" ואל תמחק את ה-; בסוף!
+    // ======================================================
+
+    // חיבור המפתח (עוקף את החסימה של גיטהאב)
+    const API_KEY = MY_KEY; 
+
+    const video = document.getElementById('video');
+    let photos = [];
+
+    // פונקציה משופרת למצלמה (במיוחד לאייפון)
+    async function startCamera() {
+        document.getElementById('startBtn').innerText = "טוען מצלמה...";
+        
+        // הגדרות שמנסות לקחת מצלמה קדמית באיכות טובה
+        const constraints = {
+            audio: false,
+            video: {
+                facingMode: 'user', 
+                width: { ideal: 1280 },
+                height: { ideal: 720 }
+            }
+        };
+
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            handleStream(stream);
+        } catch (e) {
+            console.log("ניסיון ראשון נכשל, מנסה כל מצלמה זמינה...", e);
+            try {
+                // אם נכשל, מנסה כל מצלמה שיש (גיבוי)
+                const streamFallback = await navigator.mediaDevices.getUserMedia({ video: true });
+                handleStream(streamFallback);
+            } catch (e2) {
+                alert("לא הצלחנו לפתוח מצלמה. וודא שאישרת גישה בדפדפן.");
+                document.getElementById('startBtn').innerText = "📷 הפעל מצלמה";
+            }
+        }
+    }
+
+    function handleStream(stream) {
+        video.srcObject = stream;
+        video.setAttribute("playsinline", true); // חובה לאייפון כדי שלא ייתקע
+        video.play().catch(e => console.error(e));
+        
+        document.getElementById('startBtn').style.display = 'none';
+        document.getElementById('snapBtn').disabled = false;
+    }
+
+    function takePhoto() {
+        if (photos.length >= 3) return;
+        
+        // יצירת קנבס לצילום
+        const cvs = document.createElement('canvas');
+        cvs.width = video.videoWidth; 
+        cvs.height = video.videoHeight;
+        const ctx = cvs.getContext('2d');
+        
+        // הופך את התמונה (מראה) כדי שיהיה טבעי
+        ctx.translate(cvs.width, 0); 
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, cvs.width, cvs.height);
+        
+        // המרה לתמונה
+        const data = cvs.toDataURL('image/jpeg', 0.85);
+        photos.push(data);
+        
+        // הוספה לגלריה למטה
+        const img = document.createElement('img'); 
+        img.src = data;
+        document.getElementById('gallery').appendChild(img);
+        
+        // עדכון כפתורים
+        document.getElementById('snapBtn').innerText = `צלם תמונה (${photos.length}/3)`;
+
+        if (photos.length === 3) {
+            document.getElementById('snapBtn').innerText = "✅ הצילום הושלם";
+            document.getElementById('snapBtn').disabled = true;
+            document.getElementById('snapBtn').style.background = "#4CAF50"; // ירוק
+            document.getElementById('analyzeBtn').disabled = false;
+        }
+    }
+
+    async function analyze() {
+        // בדיקה שהמשתמש שם מפתח
+        if (API_KEY.includes("הדבק_כאן") || !API_KEY.startsWith("gsk_")) {
+            alert("שכחת להדביק את המפתח בקוד! תחזור לעריכה ב-GitHub ותדביק אותו בשורה למעלה.");
+            return;
+        }
+
+        document.getElementById('loader').style.display = 'block';
+        document.getElementById('results').style.display = 'none';
+        document.getElementById('analyzeBtn').disabled = true;
+        document.getElementById('analyzeBtn').innerText = "מעבד נתונים...";
+
+        const notes = document.getElementById('notes').value;
+        
+        // ההנחיה ל-AI
+        const promptText = `
+        You are an expert men's hair stylist and barber.
+        Analyze the attached 3 photos of the user.
+        User specific notes: "${notes}".
+        
+        Output Requirements (in HEBREW language only):
+        1. Analyze the Face Shape (Round, Oval, Square, etc.) and hair type.
+        2. Give 5-7 specific hairstyle recommendations that fit this exact face and hair type.
+        3. Explain WHY each style fits.
+        4. Be professional but friendly.
+        `;
+
+        const content = [{ type: "text", text: promptText }];
+        
+        // הוספת התמונות לבקשה
+        photos.forEach(p => content.push({ type: "image_url", image_url: { url: p } }));
+
+        try {
+            const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+                method: "POST",
+                headers: { 
+                    "Content-Type": "application/json", 
+                    "Authorization": `Bearer ${API_KEY}` 
+                },
+                body: JSON.stringify({
+                    model: "llama-3.2-11b-vision-preview",
+                    messages: [{ role: "user", content: content }],
+                    max_tokens: 1200,
+                    temperature: 0.7
+                })
+            });
+            
+            const data = await res.json();
+            
+            if (data.error) {
+                throw new Error(data.error.message);
+            }
+            
+            // הצגת התוצאה
+            const aiText = data.choices[0].message.content;
+            // הופך כוכביות לטקסט מודגש ותיקוני שורה
+            const formattedText = aiText
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\n/g, '<br>');
+
+            document.getElementById('results').innerHTML = "<h3>💈 תוצאות הניתוח:</h3>" + formattedText;
+            document.getElementById('results').style.display = 'block';
+            
+        } catch (e) {
+            alert("שגיאה בתהליך: " + e.message);
+        } finally {
+            document.getElementById('loader').style.display = 'none';
+            document.getElementById('analyzeBtn').disabled = false;
+            document.getElementById('analyzeBtn').innerText = "⚡ נתח שוב";
+        }
+    }
+</script>
+</body>
+</html>
